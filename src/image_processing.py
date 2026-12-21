@@ -149,3 +149,76 @@ def calculate_psnr(mse):
     )
 
     return float(psnr)
+
+# Experimental filter recommendation system
+
+FILTER_RECOMMENDATIONS = {
+    "flowers": {
+        5: 3,
+        10: 3,
+        20: 5,
+        30: 5
+    },
+    "building": {
+        5: 3,
+        10: 3,
+        20: 3,
+        30: 5
+    },
+    "leaves": {
+        5: 3,
+        10: 3,
+        20: 5,
+        30: 5
+    }
+}
+
+
+def recommend_filter_size(image_category, noise_percentage):
+    """
+    Recommend a median filter kernel size based on
+    experimental results from the project dataset.
+
+    Parameters:
+        image_category (str): flowers, building, or leaves
+        noise_percentage (int or str): 5, 10, 20, or 30
+
+    Returns:
+        int: Recommended median filter kernel size.
+    """
+
+    category = str(image_category).strip().lower()
+
+    # Normalize category names
+    category_aliases = {
+        "flower": "flowers",
+        "flowers": "flowers",
+        "building": "building",
+        "buildings": "building",
+        "leaf": "leaves",
+        "leaves": "leaves"
+    }
+
+    category = category_aliases.get(category, category)
+
+    if category not in FILTER_RECOMMENDATIONS:
+        raise ValueError(
+            f"Unsupported image category: {image_category}. "
+            "Choose flowers, building, or leaves."
+        )
+
+    try:
+        noise_percentage = int(
+            str(noise_percentage).replace("%", "").strip()
+        )
+    except (ValueError, TypeError):
+        raise ValueError(
+            "Noise percentage must be 5, 10, 20, or 30."
+        )
+
+    if noise_percentage not in FILTER_RECOMMENDATIONS[category]:
+        raise ValueError(
+            "Unsupported noise percentage. "
+            "Choose 5, 10, 20, or 30."
+        )
+    return FILTER_RECOMMENDATIONS[category][noise_percentage]

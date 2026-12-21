@@ -9,7 +9,8 @@ from src.image_processing import (
     add_salt_pepper_noise,
     apply_median_filter,
     calculate_mse,
-    calculate_psnr
+    calculate_psnr,
+    recommend_filter_size
 )
 
 
@@ -27,6 +28,7 @@ class MedianFilterApp:
         # Application data
         self.original_image = None
         self.noisy_image = None
+        self.noise_density_used = None
         self.filtered_image = None
         self.image_path = None
 
@@ -192,6 +194,130 @@ class MedianFilterApp:
     style.lookup("TLabel", "foreground")
    )
 
+    def apply_recommended_filter(self):
+
+        if self.noisy_image is None:
+         messagebox.showwarning(
+            "Missing Noisy Image",
+            "Please generate noise first."
+        )
+        return
+
+        kernel_size = self.update_recommendation_display()
+
+        if kernel_size is None:
+         messagebox.showwarning(
+            "Image Category Required",
+            "Please select an image category first."
+        )
+        return
+
+        current_density = int(
+        self.noise_var.get().replace("%", "")
+    )
+
+        if self.noise_density_used != current_density:
+         messagebox.showwarning(
+            "Noise Density Mismatch",
+            "Please generate noise again using the selected density."
+        )
+        return
+
+    # Update the filter size selector
+        self.filter_var.set(
+        f"{kernel_size}x{kernel_size}"
+    )
+
+    # Apply the recommended filter
+        self.apply_filter()
+
+        if self.filtered_image is not None:
+         self.status_label.config(
+            text=(
+                f"Experimental recommendation applied: "
+                f"{kernel_size}x{kernel_size}"
+            )
+        )
+
+    def update_recommendation_display(self, event=None):
+
+        category = self.category_var.get()
+
+        if category == "Select category":
+            self.recommendation_label.config(
+                text="Select Flowers, Building, or Leaves."
+            )
+            return None
+
+        noise_percentage = int(
+            self.noise_var.get().replace("%", "")
+        )
+
+        try:
+            kernel_size = recommend_filter_size(
+                category,
+                noise_percentage
+            )
+
+            self.recommendation_label.config(
+                text=(
+                    f"Experimental recommendation: "
+                    f"{kernel_size}x{kernel_size}\n"
+                    "Based on previous validation results."
+                )
+            )
+
+            return kernel_size
+
+        except ValueError as error:
+
+            self.recommendation_label.config(
+                text=str(error)
+            )
+
+            return None
+
+    def handle_noise_density_change(self, event=None):
+
+        self.update_recommendation_display()
+
+        if self.noisy_image is None:
+            return
+
+        self.noisy_image = None
+        self.filtered_image = None
+        self.noise_density_used = None
+
+        for key in ["noisy", "filtered"]:
+
+            label = self.preview_images[key]
+
+            label.configure(
+                image="",
+                text="Generate noise again"
+            )
+
+            label.image = None
+
+        self.filter_button.config(state="disabled")
+
+        self.recommended_filter_button.config(
+            state="disabled"
+        )
+
+        self.save_button.config(state="disabled")
+
+        self.mse_label.config(
+            text="MSE: Not calculated"
+        )
+
+        self.psnr_label.config(
+            text="PSNR: Not calculated"
+        )
+
+        self.status_label.config(
+            text="Noise density changed. Generate noise again."
+        )
 
     def create_interface(self):
 
@@ -298,6 +424,51 @@ class MedianFilterApp:
 
         self.upload_button.pack(fill="x")
 
+        # Image category selection
+        ttk.Label(
+       controls,
+       text="2. Image Category"
+       ).pack(anchor="w")
+
+        self.category_var = tk.StringVar(
+       value="Select category"
+       )
+
+        self.category_selector = ttk.Combobox(
+       controls,
+       textvariable=self.category_var,
+       values=[
+        "Select category",
+        "Flowers",
+        "Building",
+        "Leaves"
+    ],
+       state="readonly"
+  )
+
+        self.category_selector.pack(
+       fill="x",
+       pady=(5, 10)
+  )
+
+        self.category_selector.bind(
+       "<<ComboboxSelected>>",
+        self.update_recommendation_display
+   )
+
+# Recommendation information
+        self.recommendation_label = ttk.Label(
+    controls,
+    text="Select an image category to get a recommendation.",
+    wraplength=220,
+    justify="left"
+)
+
+        self.recommendation_label.pack(
+    anchor="w",
+    pady=(5, 15)
+)
+
         ttk.Separator(
             controls,
             orient="horizontal"
@@ -317,6 +488,11 @@ class MedianFilterApp:
             values=["5%", "10%", "20%", "30%"],
             state="readonly"
         )
+
+        self.noise_selector.bind(
+    "<<ComboboxSelected>>",
+    self.handle_noise_density_change
+    )
 
         self.noise_selector.pack(
             fill="x",
@@ -389,6 +565,22 @@ class MedianFilterApp:
             padx=6
         )
 
+        # Apply experimentally recommended filter
+        self.recommended_filter_button = ttk.Button(
+        actions,
+        text="Apply Recommended Filter",
+        style="Action.TButton",
+        command=self.apply_recommended_filter,
+        state="disabled"
+   )
+
+        self.recommended_filter_button.pack(
+    side="left",
+    fill="x",
+    expand=True,
+    padx=6
+    )
+
         # Save Restored Image
         self.save_button = ttk.Button(
             actions,
@@ -403,7 +595,7 @@ class MedianFilterApp:
             fill="x",
             expand=True,
             padx=6
-        )        
+        )
 
     def create_image_workspace(self, parent):
 
@@ -549,6 +741,8 @@ class MedianFilterApp:
                 seed=42
             )
 
+            self.noise_density_used = int(round(density * 100))
+
             # Display noisy image
             self.display_image(
                 self.noisy_image,
@@ -569,6 +763,12 @@ class MedianFilterApp:
             self.filter_button.config(
                 state="normal"
             )
+
+            self.recommended_filter_button.config(
+    state="normal"
+)
+
+            self.update_recommendation_display()
 
             # Disable save until filtering is completed
             self.save_button.config(
@@ -739,6 +939,7 @@ class MedianFilterApp:
         # Reset old processing results
         self.noisy_image = None
         self.filtered_image = None
+        self.noise_density_used = None
 
         # Display original
         self.display_image(
@@ -770,6 +971,10 @@ class MedianFilterApp:
         self.save_button.config(
             state="disabled"
         )
+
+        self.recommended_filter_button.config(
+    state="disabled"
+)
 
         # Reset metrics
         self.mse_label.config(
