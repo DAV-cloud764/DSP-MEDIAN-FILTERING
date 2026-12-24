@@ -1,15 +1,20 @@
-
+import csv
+from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from PIL import Image, ImageTk
 
 import cv2
 
+from matplotlib.figure import Figure
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+
 from src.image_processing import (
     add_salt_pepper_noise,
     apply_median_filter,
     calculate_mse,
-    calculate_psnr
+    calculate_psnr,
+    recommend_filter_size
 )
 
 
@@ -27,6 +32,7 @@ class MedianFilterApp:
         # Application data
         self.original_image = None
         self.noisy_image = None
+        self.noise_density_used = None
         self.filtered_image = None
         self.image_path = None
 
@@ -192,6 +198,149 @@ class MedianFilterApp:
     style.lookup("TLabel", "foreground")
    )
 
+    def apply_recommended_filter(self):
+
+        if self.noisy_image is None:
+            messagebox.showwarning(
+                "Missing Noisy Image",
+                "Please generate noise first."
+            )
+            return
+
+        kernel_size = self.update_recommendation_display()
+
+        if kernel_size is None:
+            messagebox.showwarning(
+                "Recommendation Unavailable",
+                "Please select a supported image category and noise density."
+            )
+            return
+
+        current_density = int(
+            self.noise_var.get().replace("%", "")
+        )
+
+        if self.noise_density_used != current_density:
+            messagebox.showwarning(
+                "Noise Density Mismatch",
+                "Please generate noise again using the selected density."
+            )
+            return
+
+        # Update selected filter size
+        self.filter_var.set(
+            f"{kernel_size}x{kernel_size}"
+        )
+
+        # Apply the recommended filter
+        self.apply_filter()
+
+        if self.filtered_image is not None:
+            self.status_label.config(
+                text=(
+                    f"Experimental recommendation applied: "
+                    f"{kernel_size}x{kernel_size}"
+                )
+            )
+
+        if self.filtered_image is not None:
+         self.status_label.config(
+        text=(
+            f"Experimental recommendation applied: "
+            f"{kernel_size}x{kernel_size}"
+        )
+    )
+
+        print(
+        f"[RECOMMENDATION] "
+        f"Category: {self.category_var.get()} | "
+        f"Noise: {current_density}% | "
+        f"Selected kernel: {kernel_size}x{kernel_size}"
+    )
+
+    def update_recommendation_display(self, event=None):
+
+        category = self.category_var.get()
+
+        if category == "Select category":
+            self.recommendation_label.config(
+                text="Select Flowers, Building, or Leaves."
+            )
+            return None
+
+        noise_percentage = int(
+            self.noise_var.get().replace("%", "")
+        )
+
+        try:
+            kernel_size = recommend_filter_size(
+                category,
+                noise_percentage
+            )
+
+            self.recommendation_label.config(
+                text=(
+                    f"Experimental recommendation: "
+                    f"{kernel_size}x{kernel_size}\n"
+                    "Based on previous validation results."
+                )
+            )
+
+            return kernel_size
+
+        except ValueError as error:
+
+            self.recommendation_label.config(
+                text=str(error)
+            )
+
+            return None
+
+    def handle_noise_density_change(self, event=None):
+
+        self.update_recommendation_display()
+
+        if self.noisy_image is None:
+            return
+
+        self.noisy_image = None
+        self.filtered_image = None
+        self.noise_density_used = None
+
+        for key in ["noisy", "filtered"]:
+
+            label = self.preview_images[key]
+
+            label.configure(
+                image="",
+                text="Generate noise again"
+            )
+
+            label.image = None
+
+        self.filter_button.config(state="disabled")
+
+        self.dashboard_button.config(
+    state="disabled"
+)
+
+        self.recommended_filter_button.config(
+            state="disabled"
+        )
+
+        self.save_button.config(state="disabled")
+
+        self.mse_label.config(
+            text="MSE: Not calculated"
+        )
+
+        self.psnr_label.config(
+            text="PSNR: Not calculated"
+        )
+
+        self.status_label.config(
+            text="Noise density changed. Generate noise again."
+        )
 
     def create_interface(self):
 
@@ -275,14 +424,86 @@ class MedianFilterApp:
             padding=15
         )
 
-        controls.grid(
+        # Scrollable controls container
+        controls_shell = ttk.Frame(parent)
+
+        controls_shell.grid(
             row=0,
             column=0,
-            sticky="ns",
+            sticky="nsew",
             padx=(0, 15)
         )
 
-        # Upload button
+        controls_shell.rowconfigure(0, weight=1)
+        controls_shell.columnconfigure(0, weight=1)
+
+        # Canvas for scrolling
+        canvas = tk.Canvas(
+            controls_shell,
+            background=self.colors["background"],
+            highlightthickness=0
+        )
+
+        scrollbar = ttk.Scrollbar(
+            controls_shell,
+            orient="vertical",
+            command=canvas.yview
+        )
+
+        canvas.configure(
+            yscrollcommand=scrollbar.set
+        )
+
+        canvas.grid(
+            row=0,
+            column=0,
+            sticky="nsew"
+        )
+
+        scrollbar.grid(
+            row=0,
+            column=1,
+            sticky="ns"
+        )
+
+        # Actual processing controls
+        controls = ttk.LabelFrame(
+            canvas,
+            text="Processing Controls",
+            style="Section.TLabelframe",
+            padding=15
+        )
+
+        controls_window = canvas.create_window(
+            (0, 0),
+            window=controls,
+            anchor="nw"
+        )
+
+        # Update scrollable area
+        def update_scroll_region(event):
+            canvas.configure(
+                scrollregion=canvas.bbox("all")
+            )
+
+        # Keep controls width aligned with canvas
+        def resize_controls(event):
+            canvas.itemconfigure(
+                controls_window,
+                width=event.width
+            )
+
+        controls.bind(
+            "<Configure>",
+            update_scroll_region
+        )
+
+        canvas.bind(
+            "<Configure>",
+            resize_controls
+        )
+
+        # 1. Image Input
         ttk.Label(
             controls,
             text="1. Image Input",
@@ -298,23 +519,18 @@ class MedianFilterApp:
 
         self.upload_button.pack(fill="x")
 
-        ttk.Separator(
-            controls,
-            orient="horizontal"
-        ).pack(fill="x", pady=20)
-
-        # Noise density selection
+        # 2. Noise Density
         ttk.Label(
             controls,
             text="2. Noise Density"
-        ).pack(anchor="w")
+        ).pack(anchor="w", pady=(10, 0))
 
         self.noise_var = tk.StringVar(value="10%")
 
         self.noise_selector = ttk.Combobox(
             controls,
             textvariable=self.noise_var,
-            values=["5%", "10%", "20%", "30%"],
+            values=["5%", "10%", "15%", "20%", "30%"],
             state="readonly"
         )
 
@@ -323,10 +539,65 @@ class MedianFilterApp:
             pady=(5, 15)
         )
 
+        self.noise_selector.bind(
+            "<<ComboboxSelected>>",
+            self.handle_noise_density_change
+        )
+
+        # 3. Image Category
+        ttk.Label(
+            controls,
+            text="3. Image Category"
+        ).pack(anchor="w")
+
+        self.category_var = tk.StringVar(
+            value="Select category"
+        )
+
+        self.category_selector = ttk.Combobox(
+            controls,
+            textvariable=self.category_var,
+            values=[
+                "Select category",
+                "Flowers",
+                "Building",
+                "Leaves"
+            ],
+            state="readonly"
+        )
+
+        self.category_selector.pack(
+            fill="x",
+            pady=(5, 10)
+        )
+
+        self.category_selector.bind(
+            "<<ComboboxSelected>>",
+            self.update_recommendation_display
+        )
+
+        # Experimental recommendation information
+        self.recommendation_label = ttk.Label(
+            controls,
+            text="Select an image category to get a recommendation.",
+            wraplength=220,
+            justify="left"
+        )
+
+        self.recommendation_label.pack(
+            anchor="w",
+            pady=(5, 15)
+        )
+
+        ttk.Separator(
+            controls,
+            orient="horizontal"
+        ).pack(fill="x", pady=15)
+
         # Filter size selection
         ttk.Label(
             controls,
-            text="3. Median Filter Size"
+            text="4. Median Filter Size"
         ).pack(anchor="w")
 
         self.filter_var = tk.StringVar(value="3x3")
@@ -389,6 +660,38 @@ class MedianFilterApp:
             padx=6
         )
 
+        # Apply experimentally recommended filter
+        self.recommended_filter_button = ttk.Button(
+        actions,
+        text="Apply Recommended Filter",
+        style="Action.TButton",
+        command=self.apply_recommended_filter,
+        state="disabled"
+   )
+
+        self.recommended_filter_button.pack(
+    side="left",
+    fill="x",
+    expand=True,
+    padx=6
+    )
+
+            # Performance Dashboard
+        self.dashboard_button = ttk.Button(
+            actions,
+            text="Performance Dashboard",
+            style="Action.TButton",
+            command=self.show_performance_dashboard,
+            state="disabled"
+        )
+
+        self.dashboard_button.pack(
+            side="left",
+            fill="x",
+            expand=True,
+            padx=6
+        )
+
         # Save Restored Image
         self.save_button = ttk.Button(
             actions,
@@ -403,7 +706,7 @@ class MedianFilterApp:
             fill="x",
             expand=True,
             padx=6
-        )        
+        )
 
     def create_image_workspace(self, parent):
 
@@ -549,6 +852,8 @@ class MedianFilterApp:
                 seed=42
             )
 
+            self.noise_density_used = int(round(density * 100))
+
             # Display noisy image
             self.display_image(
                 self.noisy_image,
@@ -569,6 +874,18 @@ class MedianFilterApp:
             self.filter_button.config(
                 state="normal"
             )
+
+            self.recommended_filter_button.config(
+    state="normal"
+)
+
+            self.dashboard_button.config(
+    state="normal"
+)
+
+
+
+            self.update_recommendation_display()
 
             # Disable save until filtering is completed
             self.save_button.config(
@@ -662,6 +979,453 @@ class MedianFilterApp:
                 str(error)
             )
 
+
+    def show_experimental_analysis(self):
+
+        # Read selected category and noise density
+        category = self.category_var.get().strip()
+
+        if category not in ["Flowers", "Building", "Leaves"]:
+            messagebox.showwarning(
+                "Category Required",
+                "Please select Flowers, Building, or Leaves."
+            )
+            return
+
+        try:
+            noise_percentage = int(
+                self.noise_var.get().replace("%", "").strip()
+            )
+        except ValueError:
+            messagebox.showwarning(
+                "Invalid Noise Density",
+                "Please select a valid noise density."
+            )
+            return
+
+        # Locate the experimental summary CSV
+        summary_path = (
+            Path(__file__).resolve().parent.parent
+            / "results"
+            / "multi_image_summary.csv"
+        )
+
+        if not summary_path.is_file():
+            messagebox.showerror(
+                "Dataset Not Found",
+                f"Experimental summary not found:\n{summary_path}"
+            )
+            return
+
+        try:
+
+            # Load experimental results
+            with summary_path.open(
+                "r",
+                newline="",
+                encoding="utf-8"
+            ) as file:
+
+                reader = csv.DictReader(file)
+                all_results = list(reader)
+
+            # Select category and noise density
+            selected_rows = [
+                row for row in all_results
+                if row["Image"].strip().lower() == category.lower()
+                and round(
+                    float(row["Noise Density"]) * 100
+                ) == noise_percentage
+            ]
+
+            method_order = [
+                "No Filter",
+                "3x3",
+                "5x5",
+                "7x7"
+            ]
+
+            results_by_method = {
+                row["Filter"]: row
+                for row in selected_rows
+            }
+
+            if not all(
+                method in results_by_method
+                for method in method_order
+            ):
+                messagebox.showerror(
+                    "Incomplete Experimental Data",
+                    "Four filtering methods were not found "
+                    "for the selected category and noise density."
+                )
+                return
+
+            # Preserve consistent method ordering
+            results = [
+                results_by_method[method]
+                for method in method_order
+            ]
+
+            print(
+    "Experimental methods loaded:",
+    [row["Filter"] for row in results]
+)
+
+            print(
+    "Total experimental methods:",
+    len(results)
+)
+
+            # Find best filtered results
+            filtered_results = [
+                row for row in results
+                if row["Filter"] != "No Filter"
+            ]
+
+            best_mse = min(
+                filtered_results,
+                key=lambda row: float(row["Mean MSE"])
+            )
+
+            best_psnr = max(
+                filtered_results,
+                key=lambda row: float(row["Mean PSNR"])
+            )
+
+            # Create experimental analysis window
+            window = tk.Toplevel(self.root)
+
+            window.title(
+                "Five-Seed Experimental Analysis"
+            )
+
+            window.geometry("1180x850")
+            window.minsize(1050, 750)
+
+            window.configure(
+                bg=self.colors["background"]
+            )
+
+            container = ttk.Frame(
+                window,
+                padding=20
+            )
+
+            container.pack(
+                fill="both",
+                expand=True
+            )
+
+            # Header
+            ttk.Label(
+                container,
+                text="Five-Seed Experimental Analysis",
+                style="Title.TLabel"
+            ).pack(anchor="w")
+
+            ttk.Label(
+                container,
+                text=(
+                    f"Category: {category}  |  "
+                    f"Noise Density: {noise_percentage}%  |  "
+                    "Five Independent Random Seeds"
+                ),
+                style="Subtitle.TLabel"
+            ).pack(
+                anchor="w",
+                pady=(5, 15)
+            )
+
+            # Experimental summary cards
+            cards = ttk.Frame(container)
+
+            cards.pack(
+                fill="x",
+                pady=(0, 15)
+            )
+
+            card_data = [
+                (
+                    "Best Filter by Mean MSE",
+                    best_mse["Filter"]
+                ),
+                (
+                    "Lowest Mean MSE",
+                    f"{float(best_mse['Mean MSE']):.4f}"
+                ),
+                (
+                    "Highest Mean PSNR",
+                    f"{float(best_psnr['Mean PSNR']):.4f} dB"
+                )
+            ]
+
+            for index, (title, value) in enumerate(card_data):
+
+                cards.columnconfigure(index, weight=1)
+
+                card = ttk.LabelFrame(
+                    cards,
+                    text=title,
+                    padding=12
+                )
+
+                card.grid(
+                    row=0,
+                    column=index,
+                    sticky="nsew",
+                    padx=5
+                )
+
+                ttk.Label(
+                    card,
+                    text=value,
+                    style="Metric.TLabel"
+                ).pack(pady=8)
+
+            # Prepare experimental chart data
+            methods = [
+                row["Filter"] for row in results
+            ]
+
+            mse_means = [
+                float(row["Mean MSE"])
+                for row in results
+            ]
+
+            mse_errors = [
+                float(row["MSE SD"])
+                for row in results
+            ]
+
+            psnr_means = [
+                float(row["Mean PSNR"])
+                for row in results
+            ]
+
+            psnr_errors = [
+                float(row["PSNR SD"])
+                for row in results
+            ]
+
+            # Create charts
+            figure = Figure(
+                figsize=(11, 2.0),
+                dpi=100
+            )
+
+            mse_axis = figure.add_subplot(121)
+            psnr_axis = figure.add_subplot(122)
+
+            # Mean MSE with standard deviation
+            mse_bars = mse_axis.bar(
+                methods,
+                mse_means,
+                yerr=mse_errors,
+                capsize=4
+            )
+
+            mse_axis.set_title(
+                "Five-Seed Mean MSE"
+            )
+
+            mse_axis.set_xlabel(
+                "Filtering Method"
+            )
+
+            if all(value > 0 for value in mse_means):
+                mse_axis.set_yscale("log")
+                mse_axis.set_ylabel(
+                    "Mean MSE (log scale)"
+                )
+            else:
+                mse_axis.set_ylabel(
+                    "Mean MSE"
+                )
+
+            mse_axis.bar_label(
+                mse_bars,
+                labels=[
+                    f"{value:.2f}"
+                    for value in mse_means
+                ],
+                padding=3,
+                fontsize=8
+            )
+
+            mse_axis.grid(
+                axis="y",
+                alpha=0.3
+            )
+
+            mse_axis.tick_params(
+                axis="x",
+                rotation=15
+            )
+
+            # Mean PSNR with standard deviation
+            psnr_bars = psnr_axis.bar(
+                methods,
+                psnr_means,
+                yerr=psnr_errors,
+                capsize=4
+            )
+
+            psnr_axis.set_title(
+                "Five-Seed Mean PSNR"
+            )
+
+            psnr_axis.set_xlabel(
+                "Filtering Method"
+            )
+
+            psnr_axis.set_ylabel(
+                "Mean PSNR (dB)"
+            )
+
+            psnr_axis.bar_label(
+                psnr_bars,
+                labels=[
+                    f"{value:.2f}"
+                    for value in psnr_means
+                ],
+                padding=3,
+                fontsize=8
+            )
+
+            psnr_axis.grid(
+                axis="y",
+                alpha=0.3
+            )
+
+            psnr_axis.tick_params(
+                axis="x",
+                rotation=15
+            )
+
+            figure.tight_layout()
+
+            # Embed charts in Tkinter
+            chart_canvas = FigureCanvasTkAgg(
+                figure,
+                master=container
+            )
+
+            chart_canvas.draw()
+
+            chart_canvas.get_tk_widget().pack(
+                fill="x",
+                expand=False,
+                pady=(5, 10)
+            )
+
+            # Detailed experimental results table
+            table_frame = ttk.LabelFrame(
+                container,
+                text="Experimental Performance Results",
+                padding=10
+            )
+
+            table_frame.pack(
+                fill="x",
+                pady=(5, 10)
+            )
+
+            columns = (
+                "method",
+                "mean_mse",
+                "mse_sd",
+                "mean_psnr",
+                "psnr_sd"
+            )
+
+            table = ttk.Treeview(
+                table_frame,
+                columns=columns,
+                show="headings",
+                height=4
+            )
+
+            headings = {
+                "method": "Filtering Method",
+                "mean_mse": "Mean MSE",
+                "mse_sd": "MSE SD",
+                "mean_psnr": "Mean PSNR (dB)",
+                "psnr_sd": "PSNR SD"
+            }
+
+            for column, heading in headings.items():
+
+                table.heading(
+                    column,
+                    text=heading
+                )
+
+                table.column(
+                    column,
+                    width=175,
+                    anchor="center"
+                )
+
+            table.tag_configure(
+                "best",
+                font=("Segoe UI", 10, "bold")
+            )
+
+            for row in results:
+
+                method = row["Filter"]
+
+                tags = (
+                    ("best",)
+                    if method == best_mse["Filter"]
+                    else ()
+                )
+
+                table.insert(
+                    "",
+                    "end",
+                    values=(
+                        method,
+                        f"{float(row['Mean MSE']):.4f}",
+                        f"{float(row['MSE SD']):.4f}",
+                        f"{float(row['Mean PSNR']):.4f}",
+                        f"{float(row['PSNR SD']):.4f}"
+                    ),
+                    tags=tags
+                )
+
+            table.pack(
+                fill="x",
+                expand=False,
+                pady=5
+            )
+
+            # Explain the experimental measurements
+            ttk.Label(
+                container,
+                text=(
+                    "Results represent averages across five "
+                    "independent random seeds. Error bars represent "
+                    "plus or minus one standard deviation. "
+                    f"The best filter by mean MSE is "
+                    f"{best_mse['Filter']}."
+                ),
+                wraplength=1100,
+                justify="left"
+            ).pack(
+                anchor="w",
+                pady=(5, 0)
+            )
+
+        except (OSError, KeyError, ValueError, TypeError) as error:
+
+            messagebox.showerror(
+                "Experimental Analysis Error",
+                str(error)
+            )
+
+
     def save_restored_image(self):
 
         if self.filtered_image is None:
@@ -708,6 +1472,431 @@ class MedianFilterApp:
                 "Unable to save the restored image."
             )
 
+
+    def show_performance_dashboard(self):
+
+        # Validate processing inputs
+        if self.original_image is None or self.noisy_image is None:
+            messagebox.showwarning(
+                "Dashboard Unavailable",
+                "Upload an image and generate noise first."
+            )
+            return
+
+        try:
+
+            # Evaluate the unfiltered noisy image
+            baseline_mse = calculate_mse(
+                self.original_image,
+                self.noisy_image
+            )
+
+            baseline_psnr = calculate_psnr(baseline_mse)
+
+            results = [{
+                "method": "No Filter",
+                "kernel": "None",
+                "mse": baseline_mse,
+                "psnr": baseline_psnr
+            }]
+
+            # Evaluate all three median filter sizes
+            for kernel_size in [3, 5, 7]:
+
+                processed = apply_median_filter(
+                    self.noisy_image,
+                    kernel_size=kernel_size
+                )
+
+                mse = calculate_mse(
+                    self.original_image,
+                    processed
+                )
+
+                psnr = calculate_psnr(mse)
+
+                results.append({
+                    "method": f"{kernel_size}x{kernel_size}",
+                    "kernel": f"{kernel_size}x{kernel_size}",
+                    "mse": mse,
+                    "psnr": psnr
+                })
+
+            # Identify the best filtered result
+            filtered_results = results[1:]
+
+            best_result = min(
+                filtered_results,
+                key=lambda item: item["mse"]
+            )
+
+            # Get experimental recommendation
+            category = self.category_var.get()
+
+            recommended_size = self.update_recommendation_display()
+
+            recommendation_text = (
+                f"{recommended_size}x{recommended_size}"
+                if recommended_size is not None
+                else "Not selected"
+            )
+
+            # Create dashboard window
+            window = tk.Toplevel(self.root)
+
+            window.title(
+                "Image Processing Performance Dashboard"
+            )
+
+            window.geometry("1180x820")
+            window.minsize(1050, 700)
+
+            window.configure(
+                bg=self.colors["background"]
+            )
+
+            # Main container
+            container = ttk.Frame(
+                window,
+                padding=20
+            )
+
+            container.pack(
+                fill="both",
+                expand=True
+            )
+
+            # Dashboard heading
+            ttk.Label(
+                container,
+                text="Performance Dashboard",
+                style="Title.TLabel"
+            ).pack(anchor="w")
+
+            density = self.noise_density_used
+
+            ttk.Label(
+                container,
+                text=(
+                    f"Image Category: {category}  |  "
+                    f"Noise Density: {density}%  |  "
+                    f"Evaluation: Current Image"
+                ),
+                style="Subtitle.TLabel"
+            ).pack(
+                anchor="w",
+                pady=(5, 15)
+            )
+
+            # Open multi-seed experimental analysis
+            ttk.Button(
+                container,
+                text="View Five-Seed Experimental Analysis",
+                style="Action.TButton",
+                command=self.show_experimental_analysis
+            ).pack(
+                anchor="e",
+                pady=(0, 10)
+            )
+
+            # Performance summary cards
+            cards = ttk.Frame(container)
+
+            cards.pack(
+                fill="x",
+                pady=(0, 15)
+            )
+
+            card_data = [
+                ("Best Measured Filter", best_result["kernel"]),
+                ("Best MSE", f"{best_result['mse']:.4f}"),
+                (
+                    "Best PSNR",
+                    (
+                        "Infinity"
+                        if best_result["psnr"] == float("inf")
+                        else f"{best_result['psnr']:.4f} dB"
+                    )
+                ),
+                ("Experimental Recommendation", recommendation_text)
+            ]
+
+            for index, (title, value) in enumerate(card_data):
+
+                cards.columnconfigure(index, weight=1)
+
+                card = ttk.LabelFrame(
+                    cards,
+                    text=title,
+                    padding=12
+                )
+
+                card.grid(
+                    row=0,
+                    column=index,
+                    sticky="nsew",
+                    padx=5
+                )
+
+                ttk.Label(
+                    card,
+                    text=value,
+                    style="Metric.TLabel"
+                ).pack(pady=8)
+
+
+            # Create performance charts
+            figure = Figure(
+                figsize=(11, 1.7),
+                dpi=100
+            )
+
+            mse_axis = figure.add_subplot(121)
+            psnr_axis = figure.add_subplot(122)
+
+            methods = [
+                result["method"] for result in results
+            ]
+
+            mse_values = [
+                result["mse"] for result in results
+            ]
+
+            psnr_values = [
+                result["psnr"] for result in results
+            ]
+
+            # MSE chart
+            mse_bars = mse_axis.bar(
+                methods,
+                mse_values
+            )
+
+            mse_axis.set_title("MSE Comparison")
+            mse_axis.set_xlabel("Filtering Method")
+
+            # Logarithmic scale makes small MSE differences visible
+            if all(value > 0 for value in mse_values):
+                mse_axis.set_yscale("log")
+                mse_axis.set_ylabel("MSE (logarithmic scale)")
+            else:
+                mse_axis.set_yscale("symlog", linthresh=1)
+                mse_axis.set_ylabel(
+                    "MSE (symmetric logarithmic scale)"
+                )
+
+            mse_axis.bar_label(
+                mse_bars,
+                fmt="%.2f",
+                padding=3,
+                fontsize=8
+            )
+
+            mse_axis.grid(
+                axis="y",
+                alpha=0.3
+            )
+
+            mse_axis.tick_params(
+                axis="x",
+                rotation=15
+            )
+
+            mse_axis.margins(y=0.20)
+
+            # PSNR chart
+            finite_psnr = [
+                value for value in psnr_values
+                if value != float("inf")
+            ]
+
+            infinity_plot_value = (
+                max(finite_psnr) + 3
+                if finite_psnr
+                else 1
+            )
+
+            display_psnr_values = [
+                infinity_plot_value
+                if value == float("inf")
+                else value
+                for value in psnr_values
+            ]
+
+            psnr_bars = psnr_axis.bar(
+                methods,
+                display_psnr_values
+            )
+
+            psnr_axis.set_title("PSNR Comparison")
+            psnr_axis.set_xlabel("Filtering Method")
+            psnr_axis.set_ylabel("PSNR (dB)")
+
+            # Display Infinity accurately in the bar labels
+            psnr_labels = [
+                "Infinity"
+                if value == float("inf")
+                else f"{value:.2f}"
+                for value in psnr_values
+            ]
+
+            psnr_axis.bar_label(
+                psnr_bars,
+                labels=psnr_labels,
+                padding=3,
+                fontsize=8
+            )
+
+            psnr_axis.grid(
+                axis="y",
+                alpha=0.3
+            )
+
+            psnr_axis.tick_params(
+                axis="x",
+                rotation=15
+            )
+
+            psnr_axis.margins(y=0.20)
+
+            figure.tight_layout()
+
+            # Embed charts into Tkinter
+            chart_canvas = FigureCanvasTkAgg(
+                figure,
+                master=container
+            )
+
+            chart_canvas.draw()
+
+            chart_canvas.get_tk_widget().pack(
+                fill="x",
+                expand=False,
+                pady=(5, 10)
+            )
+
+
+
+            # Numerical comparison table
+            table_frame = ttk.LabelFrame(
+                container,
+                text="Detailed Performance Results",
+                padding=10
+            )
+
+            table_frame.pack(
+                fill="x",
+                pady=(5, 10)
+            )
+
+            columns = (
+                "method",
+                "mse",
+                "psnr"
+            )
+
+            table = ttk.Treeview(
+                table_frame,
+                columns=columns,
+                show="headings",
+                height=4
+            )
+
+            table.heading(
+                "method",
+                text="Filtering Method"
+            )
+
+            table.heading(
+                "mse",
+                text="MSE"
+            )
+
+            table.heading(
+                "psnr",
+                text="PSNR (dB)"
+            )
+
+            table.column(
+                "method",
+                width=220,
+                anchor="center"
+            )
+
+            table.column(
+                "mse",
+                width=220,
+                anchor="center"
+            )
+
+            table.column(
+                "psnr",
+                width=220,
+                anchor="center"
+            )
+
+            table.tag_configure(
+                "best",
+                font=("Segoe UI", 10, "bold")
+            )
+
+            # Insert performance results
+            for result in results:
+
+                psnr_text = (
+                    "Infinity"
+                    if result["psnr"] == float("inf")
+                    else f"{result['psnr']:.4f}"
+                )
+
+                tags = (
+                    ("best",)
+                    if result["kernel"] == best_result["kernel"]
+                    else ()
+                )
+
+                table.insert(
+                    "",
+                    "end",
+                    values=(
+                        result["method"],
+                        f"{result['mse']:.4f}",
+                        psnr_text
+                    ),
+                    tags=tags
+                )
+
+            table.pack(
+                fill="x",
+                expand=False,
+                pady=5
+            )
+
+            # Dashboard interpretation
+            ttk.Label(
+                container,
+                text=(
+                    f"Best measured filter: {best_result['kernel']}. "
+                    "Lower MSE and higher PSNR indicate better "
+                    "restoration quality. The experimental recommendation "
+                    "is based on multi-seed validation."
+                ),
+                wraplength=1100,
+                justify="left"
+            ).pack(
+                anchor="w",
+                pady=(5, 0)
+            )
+
+        except (ValueError, TypeError, cv2.error) as error:
+
+            messagebox.showerror(
+                "Dashboard Error",
+                str(error)
+            )
+
+
+
     def upload_image(self):
 
         file_path = filedialog.askopenfilename(
@@ -739,6 +1928,7 @@ class MedianFilterApp:
         # Reset old processing results
         self.noisy_image = None
         self.filtered_image = None
+        self.noise_density_used = None
 
         # Display original
         self.display_image(
@@ -770,6 +1960,14 @@ class MedianFilterApp:
         self.save_button.config(
             state="disabled"
         )
+
+        self.recommended_filter_button.config(
+    state="disabled"
+)
+
+        self.dashboard_button.config(
+    state="disabled"
+)
 
         # Reset metrics
         self.mse_label.config(
